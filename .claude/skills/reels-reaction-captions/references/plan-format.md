@@ -33,6 +33,7 @@
 | 키 | 뜻 |
 |---|---|
 | `start`, `end` | 화면에 있는 시각(초). 다음 덩어리의 `start`와 이어지게 |
+| (시각 생략) | `start`·`end`를 빼면 말 속도 어림으로 채운다(전체 설정 `syllables_per_sec`, 기본 4.5). `pause`(앞에 쉬는 초), `hold`(머무는 초)로 조절 |
 | `small` | 작은 흰 줄(이음말·꾸미는 말). 없어도 됨 |
 | `big` | 큰 강조 줄(핵심 낱말). 없어도 됨 |
 | `big_at` | 큰 줄만 늦게 나오게 할 시각. 그 낱말을 말하는 순간에 맞춘다 |
@@ -50,15 +51,18 @@
 ## 스토리보드 한 장으로 붙이기
 
 ```bash
-python3 scripts/make_captions.py planA.json --burn 원본.mp4 --stills 0.8,3.5,7.2 --out-dir A/
-python3 scripts/make_captions.py planB.json --burn 원본.mp4 --stills 0.8,3.5,7.2 --out-dir B/
-python3 scripts/make_captions.py planC.json --burn 원본.mp4 --stills 0.8,3.5,7.2 --out-dir C/
-# 장면마다 A·B·C를 가로로, 장면들을 세로로
-ffmpeg -y -i A/check_0_8.png -i B/check_0_8.png -i C/check_0_8.png -filter_complex hstack=inputs=3 row1.png
-ffmpeg -y -i row1.png -i row2.png -i row3.png -filter_complex "vstack=inputs=3,scale=1620:-1" storyboard.png
+python3 scripts/make_captions.py A.json --storyboard B.json C.json \
+  --stills 1.0,4.0,9.0 --labels "A 키네틱 강조,B 조용한 한 줄,C 느린 큰 글씨" \
+  --out storyboard.png            # 원본이 있으면 --burn 원본.mp4 추가
 ```
 
-영상이 아직 없으면 `--burn` 대신 `--demo`를 쓴다. 칸마다 A·B·C 이름표가 필요하면 Pillow로 맨 위에 글자를 얹는다.
+가로로 시안, 세로로 장면이 놓이고 이름표와 시각이 붙는다. 시안마다 시각이 달라지지 않게 세 plan의 덩어리 시각을 맞춰 둔다(시각을 생략했다면 문구 길이를 비슷하게).
+
+## 그 밖에
+
+- 작은 줄이 위, 큰 줄이 아래에 놓인다.
+- `--stills 0.9,8.5`로 뽑은 장면은 `--out-dir` 아래 `check_0_9.png`, `check_8_5.png`로 저장된다.
+- `--ass`, `--demo`/`--burn`, `--out`, `--stills`는 한 번에 같이 써도 된다.
 
 ## 캡컷·프리미어에서 쓰기
 

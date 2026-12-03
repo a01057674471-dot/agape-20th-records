@@ -6,6 +6,10 @@
   python3 make_captions.py plan.json --burn input.mp4 --out result.mp4
   python3 make_captions.py plan.json --demo --out demo.mp4        # 원본 영상 없이 어두운 배경 위 미리보기
   python3 make_captions.py plan.json --burn input.mp4 --stills 1.2,4.0 --out-dir checks/   # 확인용 장면
+  python3 make_captions.py A.json --storyboard B.json C.json --stills 1.0,4.0,9.0 --labels "A 키네틱,B 한 줄,C 큰 글씨" --out storyboard.png
+  (--burn을 같이 주면 원본 영상 위에, 없으면 어두운 배경 위에 찍어요)
+
+덩어리에 start/end가 없으면 말 속도 어림(기본 1초에 4.5음절)으로 시각을 채워요.
 
 plan.json 형식은 references/plan-format.md 참고.
 """
@@ -88,6 +92,35 @@ def motion_tags(kind, x, y, ms_in=160):
             r"\fscx62\fscy62\t(0,110,\fscx110\fscy110)\t(110,190,\fscx100\fscy100)")
 
 
+def syllables(text):
+    n = 0.0
+    for ch in text:
+        if "\uac00" <= ch <= "\ud7a3":
+            n += 1
+        elif ch.isdigit():
+            n += 1.5  # 숫자는 읽으면 길어져요 (23 -> 이십삼)
+        elif ch.isalpha():
+            n += 0.4
+    return n
+
+
+def fill_timing(plan):
+    """start/end가 없는 덩어리에 말 속도 어림으로 시각을 채워요 (영상 없이 대본만 있을 때)."""
+    rate = float(plan.get("syllables_per_sec", 4.5))
+    t = 0.0
+    for c in plan["chunks"]:
+        if "start" in c and "end" in c:
+            t = float(c["end"])
+            continue
+        t = float(c.get("start", t)) + float(c.get("pause", 0))
+        dur = max(0.9, syllables((c.get("small") or "") + (c.get("big") or "")) / rate + 0.15)
+        c["start"] = round(t, 2)
+        c["end"] = round(t + float(c.get("hold", dur)), 2)
+        c["_auto"] = True
+        t = c["end"]
+    return plan
+
+
 def build_ass(plan):
     W, H = plan.get("size", [1080, 1920])
     accent = plan.get("accent", "#FFE14A")
@@ -126,6 +159,8 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
         if end <= start:
             warnings.append("덩어리 %d: 끝 시각이 시작보다 빠르거나 같아요" % (i + 1))
             continue
+        if end - start > 2.6 and c.get("motion") != "fade":
+            warnings.append("덩어리 %d: %.1f초 동안 그대로예요. 쪼개거나 큰 줄을 늦게(big_at) 띄워 보세요" % (i + 1, end - start))
         if end - start < 0.45:
             warnings.append("덩어리 %d: %.2f초는 읽기에 너무 짧아요 (0.5초 이상 권장)" % (i + 1, end - start))
         small = (c.get("small") or "").strip()
@@ -175,6 +210,55 @@ def run(cmd):
         sys.exit("ffmpeg 실패")
 
 
+def storyboard(a):
+    """여러 시안(plan)을 같은 시각에서 찍어 한 장으로 붙여요: 가로 시안, 세로 장면."""
+    from PIL import Image, ImageDraw, ImageFont
+    plans = [a.plan] + a.storyboard
+    labels = (a.labels.split(",") if a.labels else ["ABCDEF"[i] for i in range(len(plans))])
+    times = [t.strip() for t in (a.stills or "1.0").split(",")]
+    work = os.path.join(a.out_dir, "_storyboard")
+    os.makedirs(work, exist_ok=True)
+    cells = []
+    for pi, pth in enumerate(plans):
+        plan = fill_timing(json.load(open(pth, encoding="utf-8")))
+        ass, _ = build_ass(plan)
+        ass_path = os.path.join(work, "p%d.ass" % pi)
+        open(ass_path, "w", encoding="utf-8").write(ass)
+        W, H = plan.get("size", [1080, 1920])
+        vf = "ass='%s':fontsdir='%s'" % (esc(ass_path), esc(FONTS))
+        dur = max(float(c["end"]) for c in plan["chunks"]) + 0.6
+        if a.burn:
+            src = ["-i", a.burn]
+            vf = "scale=%d:%d:force_original_aspect_ratio=increase,crop=%d:%d," % (W, H, W, H) + vf
+        else:
+            src = ["-f", "lavfi", "-i", "color=c=0x1b1d22:s=%dx%d:r=30:d=%.2f" % (W, H, dur)]
+        row = []
+        for t in times:
+            png = os.path.join(work, "p%d_%s.png" % (pi, t.replace(".", "_")))
+            run(["ffmpeg", "-y", "-loglevel", "error"] + src + ["-vf", vf, "-ss", t, "-frames:v", "1", png])
+            row.append(png)
+        cells.append(row)
+    first = Image.open(cells[0][0])
+    cw = 360
+    ch = int(cw * first.height / first.width)
+    pad, head, side = 10, 64, 96
+    sheet = Image.new("RGB", (side + len(plans) * (cw + pad) + pad, head + len(times) * (ch + pad) + pad), "#0e0f12")
+    d = ImageDraw.Draw(sheet)
+    f_big = ImageFont.truetype(os.path.join(FONTS, "Pretendard-Black.ttf"), 30)
+    f_small = ImageFont.truetype(os.path.join(FONTS, "Pretendard-ExtraBold.ttf"), 22)
+    for pi, row in enumerate(cells):
+        x = side + pad + pi * (cw + pad)
+        d.text((x + 4, 16), labels[pi].strip(), font=f_big, fill="#FFFFFF")
+        for ti, png in enumerate(row):
+            y = head + ti * (ch + pad)
+            sheet.paste(Image.open(png).convert("RGB").resize((cw, ch)), (x, y))
+            if pi == 0:
+                d.text((12, y + 8), times[ti] + "초", font=f_small, fill="#FFE14A")
+    out = a.out or os.path.join(a.out_dir, "storyboard.png")
+    sheet.save(out)
+    print("스토리보드:", out)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("plan")
@@ -184,9 +268,18 @@ def main():
     ap.add_argument("--out", help="결과 mp4")
     ap.add_argument("--stills", help="확인용 장면을 뽑을 시각들 (쉼표로 구분, 초)")
     ap.add_argument("--out-dir", default=".")
+    ap.add_argument("--storyboard", nargs="+", metavar="PLAN", help="비교할 다른 시안 plan들. --stills 시각마다 한 줄씩 붙여 한 장으로 만들어요")
+    ap.add_argument("--labels", help="시안 이름표 (쉼표로 구분). 예: 'A 키네틱,B 한 줄,C 큰 글씨'")
     a = ap.parse_args()
 
-    plan = json.load(open(a.plan, encoding="utf-8"))
+    if a.storyboard:
+        storyboard(a)
+        return
+    plan = fill_timing(json.load(open(a.plan, encoding="utf-8")))
+    if any(c.get("_auto") for c in plan["chunks"]):
+        print("시각을 말 속도 어림으로 채웠어요 (1초에 %s음절):" % plan.get("syllables_per_sec", 4.5))
+        for i, c in enumerate(plan["chunks"]):
+            print("  %2d  %5.2f ~ %5.2f  %s | %s" % (i + 1, c["start"], c["end"], c.get("small", ""), c.get("big", "")))
     ass, warnings = build_ass(plan)
     ass_path = a.ass or os.path.splitext(a.plan)[0] + ".ass"
     open(ass_path, "w", encoding="utf-8").write(ass)
