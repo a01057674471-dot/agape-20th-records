@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: script-to-caption-video
+expected_outcome: |
+  첫 문장이 인사 없이 결과·문제로 시작하도록 고쳐지고, 1~3어절 덩어리의 자막 표와 자막이 얹힌 미리보기 mp4가 나온다. 23만 원이 가장 크게 강조되고, 마지막 부탁은 하나다.

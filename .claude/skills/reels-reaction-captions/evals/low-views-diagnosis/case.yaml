@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: low-views-diagnosis
+expected_outcome: |
+  문제를 3개 이내로 짚고(첫 3초가 인사, 자막이 통문장, 부탁이 여러 개 등), 고친 첫 문장 후보와 고친 대본·자막 연출안을 바로 준다. 조회수를 보장하지 않는다.
